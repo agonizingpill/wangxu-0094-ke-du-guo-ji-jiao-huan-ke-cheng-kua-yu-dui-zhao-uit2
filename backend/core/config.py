@@ -16,3 +16,4 @@ if len(JWT_SECRET) < 32:
     raise RuntimeError("JWT_SECRET requires at least 32 characters")
 SEED_DEMO = os.environ.get("SEED_DEMO", "").lower() == "true"
 WORKER_KEY = f"{PROJECT_ID}:worker:heartbeat"
+WORKER_CONCURRENCY = max(1, int(os.environ.get("WORKER_CONCURRENCY", "8")))

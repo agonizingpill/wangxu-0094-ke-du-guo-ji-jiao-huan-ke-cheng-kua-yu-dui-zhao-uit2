@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends
 
 from core.access import allow
 from core.db import transaction
+from core.errors import DomainError
 from core.jobs import enqueue
 from domain import briefs, catalog, glossary, match_sheet, submission
 from domain.contracts import AliasDraft, SearchBrief, Submission
@@ -49,7 +50,21 @@ def request(body: SearchBrief, _user=Depends(allow("operator", "admin"))):
 def detail(reference: str, _user=Depends(allow())):
     with transaction() as conn:
         row = briefs.find(conn, reference)
-        return {"brief": row, "courses": match_sheet.for_review(conn, row["id"])}
+        return {
+            "brief": row,
+            "courses": match_sheet.for_review(conn, row["id"]),
+            "submission": submission.snapshot_for(conn, row["id"]),
+        }
+
+
+@router.get("/equivalencies/{reference}/submission")
+def submission_record(reference: str, _user=Depends(allow())):
+    with transaction() as conn:
+        row = briefs.find(conn, reference)
+        record = submission.snapshot_for(conn, row["id"])
+    if record is None:
+        raise DomainError(404, "No submitted record for this comparison sheet")
+    return record
 
 
 @router.post("/equivalencies/{reference}/compare", status_code=202)

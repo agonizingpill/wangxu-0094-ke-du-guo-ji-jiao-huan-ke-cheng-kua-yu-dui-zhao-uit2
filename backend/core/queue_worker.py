@@ -5,6 +5,7 @@ import time
 
 from psycopg.types.json import Jsonb
 
+from core.config import WORKER_CONCURRENCY
 from core.db import transaction
 from core.errors import DomainError
 from core.readiness import heartbeat
@@ -53,6 +54,18 @@ def perform_one() -> bool:
         return True
 
 
+def worker_loop():
+    # Each thread owns its database connection inside perform_one; SKIP LOCKED
+    # lets the pool claim different jobs concurrently without queue contention.
+    while not stop.is_set():
+        try:
+            if not perform_one():
+                stop.wait(0.1)
+        except Exception:
+            log.exception("Worker could not transact")
+            time.sleep(1)
+
+
 def main():
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
@@ -60,13 +73,17 @@ def main():
     with transaction() as conn:
         conn.execute("SELECT 1 FROM jobs LIMIT 1")
     threading.Thread(target=publish_heartbeat, daemon=True).start()
+    workers = [
+        threading.Thread(target=worker_loop, name=f"queue-worker-{index + 1}", daemon=False)
+        for index in range(WORKER_CONCURRENCY)
+    ]
+    for worker in workers:
+        worker.start()
+    log.info("Queue worker started with concurrency=%s", WORKER_CONCURRENCY)
     while not stop.is_set():
-        try:
-            if not perform_one():
-                stop.wait(0.25)
-        except Exception:
-            log.exception("Worker could not transact")
-            time.sleep(1)
+        stop.wait(0.5)
+    for worker in workers:
+        worker.join(timeout=30)
 
 
 if __name__ == "__main__":

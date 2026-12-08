@@ -41,10 +41,12 @@ def link_comparison(conn, row, job_id):
 
 
 def require_comparable(conn, row):
-    if row["state"] == "draft":
+    # Drafts have never been compared; review sheets may be re-run to switch
+    # in a freshly computed sheet. Submitted sheets are final and stay locked.
+    if row["state"] in ("draft", "review"):
         return
     if row["state"] == "queued":
         job = conn.execute("SELECT status FROM jobs WHERE id=%s", (row["comparison_job"],)).fetchone()
-        if job["status"] == "failed":
+        if job is not None and job["status"] == "failed":
             return
-    raise DomainError(409, "Comparison is active or the sheet has already been reviewed")
+    raise DomainError(409, "Comparison is active or the sheet has already been submitted")
